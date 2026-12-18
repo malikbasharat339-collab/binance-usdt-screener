@@ -174,11 +174,24 @@ async def main():
  for x in bulls[:50]:lines.append(f"| {x['market']} | {x['symbol']} | {x['bull_score']}/6 | {x['rsi_1d']:.1f} | {x['rsi_4h']:.1f} | {x['rsi_1h']:.1f} | {x['rsi_30m']:.1f} | {x['volume_ratio_30m']:.2f} |")
  lines+=["","## Bearish watchlist","","| Market | Pair | Score/6 | RSI 1D | RSI 4H | RSI 1H | RSI 30m | Vol x |","|---|---|---:|---:|---:|---:|---:|---:|"]
  for x in bears[:50]:lines.append(f"| {x['market']} | {x['symbol']} | {x['bear_score']}/6 | {x['rsi_1d']:.1f} | {x['rsi_4h']:.1f} | {x['rsi_1h']:.1f} | {x['rsi_30m']:.1f} | {x['volume_ratio_30m']:.2f} |")
+ categories=[
+  ("RSI RECOVERY","rsi_recovery_bull"),("RSI ROLLOVER","rsi_recovery_bear"),
+  ("BULLISH ORDER BLOCK FILLED","bullish_order_block_filled"),("BEARISH ORDER BLOCK FILLED","bearish_order_block_filled"),
+  ("MACD BULLISH","macd_bullish"),("MACD BEARISH","macd_bearish"),
+  ("BULLISH RSI DIVERGENCE","bullish_rsi_divergence"),("BEARISH RSI DIVERGENCE","bearish_rsi_divergence"),
+  ("BULLISH LIQUIDITY SWEEP","bullish_liquidity_sweep"),("BEARISH LIQUIDITY SWEEP","bearish_liquidity_sweep")]
+ category_counts={}
+ for title,key in categories:
+  matches=[x for x in good if x.get(key)]
+  category_counts[title]=len(matches)
+  lines += ["",f"## {title}","","| Market | Pair | Price | RSI 1H | RSI 30m | Vol x |","|---|---|---:|---:|---:|---:|"]
+  for x in matches[:100]:lines.append(f"| {x['market']} | {x['symbol']} | {x['price']} | {x['rsi_1h']:.1f} | {x['rsi_30m']:.1f} | {x['volume_ratio_30m']:.2f} |")
+  if not matches:lines.append("| — | No qualifying pairs | — | — | — | — |")
  rec=[x for x in good if x["rsi_recovery_1h"] or x["rsi_recovery_30m"]]
  lines+=["","## RSI recovery flags",""]+[f"- {x['market']} {x['symbol']}: 1H={x['rsi_recovery_1h']}, 30m={x['rsi_recovery_30m']}" for x in rec[:100]]
  lines+=["","Full readings and per-symbol errors are in the CSV artifact."]
  md=OUT/f"scan_{stamp}.md";md.write_text("\n".join(lines),encoding="utf-8")
- summary={"started":start.isoformat(),"finished":end.isoformat(),"listed":counts,"attempted":len(results),"successful":len(good),"errors":len(results)-len(good),"bullish_watch":len(bulls),"bearish_watch":len(bears)}
+ summary={"started":start.isoformat(),"finished":end.isoformat(),"listed":counts,"attempted":len(results),"successful":len(good),"errors":len(results)-len(good),"bullish_watch":len(bulls),"bearish_watch":len(bears),"category_counts":category_counts}
  (OUT/"latest_summary.json").write_text(json.dumps(summary,indent=2))
  print(json.dumps(summary,indent=2))
  if not good: raise SystemExit("No successful pair scans. Check market listing errors.")
