@@ -40,14 +40,65 @@ def rsi(xs,n=14):
   ag=(ag*(n-1)+g)/n; al=(al*(n-1)+l)/n
  return 100.0 if al==0 else 100-100/(1+ag/al)
 
+
+def rsi_series(xs,n=14):
+ if len(xs)<=n:return []
+ ds=[b-a for a,b in zip(xs,xs[1:])]; gains=[max(x,0) for x in ds]; losses=[max(-x,0) for x in ds]
+ ag=sum(gains[:n])/n; al=sum(losses[:n])/n; vals=[None]*n+[100.0 if al==0 else 100-100/(1+ag/al)]
+ for g,l in zip(gains[n:],losses[n:]):
+  ag=(ag*(n-1)+g)/n; al=(al*(n-1)+l)/n; vals.append(100.0 if al==0 else 100-100/(1+ag/al))
+ return vals
+
+def ema_series(xs,n):
+ if len(xs)<n:return []
+ k=2/(n+1); out=[None]*(n-1); v=sum(xs[:n])/n; out.append(v)
+ for x in xs[n:]:v=x*k+v*(1-k);out.append(v)
+ return out
+
+def macd_data(xs):
+ a,b=ema_series(xs,12),ema_series(xs,26)
+ line=[x-y if x is not None and y is not None else None for x,y in zip(a,b)]
+ valid=[x for x in line if x is not None]; sigv=ema_series(valid,9)
+ sig=[None]*(len(line)-len(sigv))+sigv
+ hist=[x-y if x is not None and y is not None else None for x,y in zip(line,sig)]
+ return line,sig,hist
+
+def atr_value(h,l,c,n=14):
+ tr=[max(h[i]-l[i],abs(h[i]-c[i-1]),abs(l[i]-c[i-1])) for i in range(1,len(c))]
+ return sum(tr[-n:])/n if len(tr)>=n else None
+
+def order_block_state(tf,bull=True):
+ o,h,l,c=tf["open"],tf["high"],tf["low"],tf["close"]; atr=atr_value(h,l,c)
+ if not atr:return False,None,None
+ start=max(1,len(c)-32)
+ for j in range(len(c)-2,start-1,-1):
+  opposing=c[j]<o[j] if bull else c[j]>o[j]
+  displaced=c[j+1]>h[j]+0.8*atr if bull else c[j+1]<l[j]-0.8*atr
+  if opposing and displaced:
+   lo,hi=(l[j],o[j]) if bull else (o[j],h[j])
+   touched=any(l[k]<=hi and h[k]>=lo for k in range(j+2,len(c)))
+   near=(l[-1]<=hi and h[-1]>=lo) or lo<=c[-1]<=hi
+   return bool(touched and near),lo,hi
+ return False,None,None
+
+def rsi_divergence(tf,bull=True):
+ c,r=tf["close"],tf["rsi_series"]; piv=[]
+ for i in range(max(2,len(c)-45),len(c)-2):
+  if r[i] is None:continue
+  if (bull and c[i]<=c[i-1] and c[i]<=c[i+1]) or (not bull and c[i]>=c[i-1] and c[i]>=c[i+1]):piv.append((c[i],r[i]))
+ if len(piv)<2:return False
+ a,b=piv[-2],piv[-1]
+ return b[0]<a[0] and b[1]>a[1] if bull else b[0]>a[0] and b[1]<a[1]
+
 async def get_tf(session,base,path,symbol,interval):
  raw=await get(session,base+path,{"symbol":symbol,"interval":interval,"limit":LIMIT})
  now=int(time.time()*1000)
  rows=[x for x in raw if int(x[6])<now]
- c=[float(x[4]) for x in rows]; v=[float(x[5]) for x in rows]
+ o=[float(x[1]) for x in rows]; h=[float(x[2]) for x in rows]; l=[float(x[3]) for x in rows]; c=[float(x[4]) for x in rows]; v=[float(x[5]) for x in rows]
  if len(c)<205: raise ValueError(f"Insufficient closed candles: {len(c)}")
- return {"close":c[-1],"ema20":ema(c,20),"ema50":ema(c,50),"ema200":ema(c,200),
-         "rsi":rsi(c),"rsi_prev":rsi(c[:-1]),
+ rs=rsi_series(c); ml,ms,mh=macd_data(c)
+ return {"open":o,"high":h,"low":l,"closes":c,"close":c[-1],"ema20":ema(c,20),"ema50":ema(c,50),"ema200":ema(c,200),
+         "rsi":rs[-1],"rsi_prev":rs[-2],"rsi_series":rs,"macd":ml[-1],"macd_signal":ms[-1],"macd_hist":mh[-1],"macd_hist_prev":mh[-2],
          "vol_ratio":v[-1]/(sum(v[-21:-1])/20) if sum(v[-21:-1]) else 0,
          "close_time":datetime.fromtimestamp(int(rows[-1][6])/1000,timezone.utc).isoformat()}
 
@@ -55,6 +106,23 @@ async def one(session,market,symbol,base,path):
  row={"market":market,"symbol":symbol,"status":"OK"}
  try:
   d,h4,h1,m=await asyncio.gather(*(get_tf(session,base,path,symbol,x) for x in FRAMES.values()))
+  bo,blo,bhi=order_block_state(h1,True); so,slo,shi=order_block_state(h1,False)
+  bull_macd=h1["macd"]>h1["macd_signal"] and h1["macd_hist"]>h1["macd_hist_prev"]
+  bear_macd=h1["macd"]<h1["macd_signal"] and h1["macd_hist"]<h1["macd_hist_prev"]
+  bull_div=rsi_divergence(h1,True); bear_div=rsi_divergence(h1,False)
+  pl=min(h1["low"][-11:-1]); ph=max(h1["high"][-11:-1])
+  bull_sweep=h1["low"][-1]<pl and h1["close"]>pl
+  bear_sweep=h1["high"][-1]>ph and h1["close"]<ph
+  bull_rec=h1["rsi_prev"]<30<=h1["rsi"] or m["rsi_prev"]<30<=m["rsi"]
+  bear_rec=h1["rsi_prev"]>70>=h1["rsi"] or m["rsi_prev"]>70>=m["rsi"]
+  row.update(rsi_recovery_bull=bull_rec,rsi_recovery_bear=bear_rec,
+   bullish_order_block_filled=bo,bullish_ob_low=blo,bullish_ob_high=bhi,
+   bearish_order_block_filled=so,bearish_ob_low=slo,bearish_ob_high=shi,
+   macd_bullish=bull_macd,macd_bearish=bear_macd,
+   bullish_rsi_divergence=bull_div,bearish_rsi_divergence=bear_div,
+   bullish_liquidity_sweep=bull_sweep,bearish_liquidity_sweep=bear_sweep,
+   long_categories="; ".join([n for n,v in [("RSI RECOVERY",bull_rec),("BULLISH ORDER BLOCK FILLED",bo),("MACD BULLISH",bull_macd),("BULLISH RSI DIVERGENCE",bull_div),("BULLISH LIQUIDITY SWEEP",bull_sweep)] if v]),
+   short_categories="; ".join([n for n,v in [("RSI ROLLOVER",bear_rec),("BEARISH ORDER BLOCK FILLED",so),("MACD BEARISH",bear_macd),("BEARISH RSI DIVERGENCE",bear_div),("BEARISH LIQUIDITY SWEEP",bear_sweep)] if v]))
   row.update(price=d["close"],rsi_1d=d["rsi"],rsi_4h=h4["rsi"],rsi_1h=h1["rsi"],rsi_30m=m["rsi"],
    ema20_1d=d["ema20"],ema50_1d=d["ema50"],ema200_1d=d["ema200"],
    ema20_4h=h4["ema20"],ema50_4h=h4["ema50"],ema20_1h=h1["ema20"],ema50_1h=h1["ema50"],
