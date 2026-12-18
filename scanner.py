@@ -4,7 +4,7 @@ from pathlib import Path
 import aiohttp
 
 MARKETS={
- "SPOT":("https://api.binance.com","/api/v3/exchangeInfo","/api/v3/klines"),
+ "SPOT":("https://data-api.binance.vision","/api/v3/exchangeInfo","/api/v3/klines"),
  "USD-M PERPETUAL":("https://fapi.binance.com","/fapi/v1/exchangeInfo","/fapi/v1/klines")
 }
 FRAMES={"1D":"1d","4H":"4h","1H":"1h","30M":"30m"}
@@ -74,9 +74,13 @@ async def one(session,market,symbol,base,path):
 async def main():
  start=datetime.now(timezone.utc)
  async with aiohttp.ClientSession(headers={"User-Agent":"read-only-binance-screener/1.0"}) as s:
-  tasks=[]; counts={}
+  tasks=[]; counts={}; market_errors={}
   for market,(base,ep,kp) in MARKETS.items():
-   info=await get(s,base+ep)
+   try:
+    info=await get(s,base+ep)
+   except Exception as e:
+    counts[market]=0; market_errors[market]=str(e)[:220]
+    continue
    if market=="SPOT":
     syms=[x["symbol"] for x in info["symbols"] if x.get("status")=="TRADING" and x.get("quoteAsset")=="USDT" and x.get("isSpotTradingAllowed",True)]
    else:
@@ -95,6 +99,7 @@ async def main():
  lines=["# Binance USDT Screener","",f"Started: {start.isoformat()}",f"Finished: {end.isoformat()}",
  f"Active spot USDT pairs listed: {counts.get('SPOT',0)}",f"Active USD-M USDT perpetuals listed: {counts.get('USD-M PERPETUAL',0)}",
  f"Attempted: {len(results)} | Successful: {len(good)} | Errors: {len(results)-len(good)}",
+ f"Market listing errors: {json.dumps(market_errors)}",
  "Timeframes: 1D trend, 4H context, 1H setup, 30m confirmation. Indicators: EMA20/50/200, Wilder RSI(14), 30m volume versus prior 20 closed candles.",
  "Only completed candles are used. Scores are screening filters, not trade recommendations.","",
  "## Bullish watchlist","","| Market | Pair | Score/6 | RSI 1D | RSI 4H | RSI 1H | RSI 30m | Vol x |","|---|---|---:|---:|---:|---:|---:|---:|"]
@@ -108,5 +113,5 @@ async def main():
  summary={"started":start.isoformat(),"finished":end.isoformat(),"listed":counts,"attempted":len(results),"successful":len(good),"errors":len(results)-len(good),"bullish_watch":len(bulls),"bearish_watch":len(bears)}
  (OUT/"latest_summary.json").write_text(json.dumps(summary,indent=2))
  print(json.dumps(summary,indent=2))
- if not good: raise SystemExit("No successful pair scans.")
+ if not good: raise SystemExit("No successful pair scans. Check market listing errors.")
 if __name__=="__main__":asyncio.run(main())
