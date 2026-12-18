@@ -68,7 +68,7 @@ def atr_value(h,l,c,n=14):
  return sum(tr[-n:])/n if len(tr)>=n else None
 
 def order_block_state(tf,bull=True):
- o,h,l,c=tf["open"],tf["high"],tf["low"],tf["close"]; atr=atr_value(h,l,c)
+ o,h,l,c=tf["open"],tf["high"],tf["low"],tf["closes"]; atr=atr_value(h,l,c)
  if not atr:return False,None,None
  start=max(1,len(c)-32)
  for j in range(len(c)-2,start-1,-1):
