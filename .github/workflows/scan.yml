@@ -1,0 +1,25 @@
+name: Binance USDT Screener
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 */6 * * *"
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python scanner.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: binance-usdt-scan-${{ github.run_number }}
+          path: reports/
+          if-no-files-found: warn
+          retention-days: 14
